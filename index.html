@@ -1,0 +1,374 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>THE LAST NIGHT - BIBIN</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#080a0d;color:white;
+ font-family:Arial,sans-serif;text-align:center;
+ overflow-x:hidden
+}
+header{padding:14px;background:#111820;border-bottom:2px solid #8b1717}
+h1{font-size:23px;color:#e33;margin:5px}
+header p{font-size:12px;color:#aaa;margin:5px}
+#hud{display:flex;justify-content:space-around;gap:8px;padding:10px;font-size:13px}
+.stat{background:#17202a;padding:9px;border-radius:8px;flex:1}
+#gameWrap{position:relative;width:min(96vw,700px);margin:auto}
+canvas{
+ width:100%;height:auto;display:block;
+ background:#080a0c;border:2px solid #414b52;
+ border-radius:5px;touch-action:none
+}
+#message{min-height:32px;color:#ffb3b3;font-size:14px;padding:8px}
+#startScreen,#endScreen{
+ position:absolute;inset:0;background:#050609ed;
+ display:flex;flex-direction:column;align-items:center;
+ justify-content:center;padding:20px;z-index:3
+}
+#endScreen{display:none}
+.panel h2{color:#e33}
+button{
+ border:0;border-radius:8px;background:#a51d25;
+ color:white;padding:12px 19px;font-weight:bold;
+ font-size:15px;cursor:pointer
+}
+button:active{transform:scale(.95)}
+#controls{
+ width:190px;margin:14px auto;
+ display:grid;grid-template-columns:repeat(3,1fr);
+ gap:7px
+}
+#controls button{height:52px;font-size:22px;padding:0}
+#controls .empty{visibility:hidden}
+small{color:#999}
+</style>
+</head>
+<body>
+
+<header>
+<h1>THE LAST NIGHT</h1>
+<p>HAUNTED HOUSE • A GAME BY BIBIN</p>
+</header>
+
+<div id="hud">
+ <div class="stat">❤️ HP: <b id="hp">3</b></div>
+ <div class="stat">🔑 Kunci: <b id="keys">0/3</b></div>
+ <div class="stat">👻 Status: <b id="status">AMAN</b></div>
+</div>
+
+<div id="gameWrap">
+ <canvas id="game" width="800" height="560"></canvas>
+
+ <div id="startScreen">
+  <div class="panel">
+   <h2>THE LAST NIGHT</h2>
+   <p>Kamu terjebak di rumah tua.</p>
+   <p>Temukan 3 kunci dan cari pintu keluar.</p>
+   <p>Jangan sampai tertangkap oleh penghuni rumah...</p>
+   <button onclick="startGame()">MULAI PERMAINAN</button>
+  </div>
+ </div>
+
+ <div id="endScreen">
+  <div class="panel">
+   <h2 id="endTitle">GAME OVER</h2>
+   <p id="endText"></p>
+   <button onclick="startGame()">MAIN LAGI</button>
+  </div>
+ </div>
+</div>
+
+<div id="message">Tekan MULAI PERMAINAN untuk memulai.</div>
+
+<div id="controls">
+ <span class="empty"></span>
+ <button data-x="0" data-y="-1">▲</button>
+ <span class="empty"></span>
+ <button data-x="-1" data-y="0">◀</button>
+ <button data-x="0" data-y="1">▼</button>
+ <button data-x="1" data-y="0">▶</button>
+</div>
+<small>PC: Gunakan WASD atau tombol panah keyboard.<br>
+HP: Gunakan tombol arah di atas.</small>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+const TILE=40,COLS=20,ROWS=14;
+
+const originalMap=[
+"####################",
+"#....#.............#",
+"#.....#..##........#",
+"#........#.........#",
+"###.##...#..###....#",
+"#...##......#......#",
+"#......##...#......#",
+"#..#...#....#......#",
+"#......#...........#",
+"#..##......##......#",
+"#..................#",
+"#..................#",
+"#..................#",
+"####################"
+];
+
+let map,player,ghost,keys,gameRunning=false;
+let hp=3,score=0,ghostTimer=0,moveCooldown=0;
+let lastTime=0;
+
+const keyPositions=[
+ {x:3,y:7},
+ {x:16,y:6},
+ {x:15,y:10}
+];
+
+function resetMap(){
+ map=originalMap.map(r=>r.split(""));
+ player={x:1,y:1};
+ ghost={x:17,y:2};
+ keys=keyPositions.map(k=>({...k,found:false}));
+ hp=3;
+ score=0;
+ ghostTimer=0;
+ moveCooldown=0;
+ updateHUD();
+}
+
+function updateHUD(){
+ document.getElementById("hp").textContent=hp;
+ document.getElementById("keys").textContent=
+ keys.filter(k=>k.found).length+"/3";
+ document.getElementById("status").textContent=
+ gameRunning?"DIBURU":"AMAN";
+}
+
+function message(text){
+ document.getElementById("message").textContent=text;
+}
+
+function startGame(){
+ resetMap();
+ gameRunning=true;
+ document.getElementById("startScreen").style.display="none";
+ document.getElementById("endScreen").style.display="none";
+ message("Temukan 3 kunci. Jangan biarkan hantu menangkapmu!");
+ lastTime=performance.now();
+ requestAnimationFrame(loop);
+}
+
+function endGame(win){
+ gameRunning=false;
+ document.getElementById("endScreen").style.display="flex";
+ document.getElementById("endTitle").textContent=
+ win?"KAMU BERHASIL!":"GAME OVER";
+ document.getElementById("endText").textContent=
+ win?"Kamu berhasil keluar dari rumah berhantu!":
+ "Kamu tertangkap. Coba lagi dan selamatkan dirimu.";
+ updateHUD();
+}
+
+function walkable(x,y){
+ return x>=0&&y>=0&&x<COLS&&y<ROWS&&map[y][x]!="#";
+}
+
+function movePlayer(dx,dy){
+ if(!gameRunning)return;
+ if(!walkable(player.x+dx,player.y+dy))return;
+
+ player.x+=dx;
+ player.y+=dy;
+
+ let found=keys.find(k=>!k.found&&k.x===player.x&&k.y===player.y);
+ if(found){
+  found.found=true;
+  message("🔑 Kamu menemukan sebuah kunci!");
+ }
+
+ if(player.x===18&&player.y===11){
+  if(keys.every(k=>k.found)){
+   endGame(true);
+   return;
+  }else{
+   message("Pintu terkunci! Kamu masih membutuhkan "+ 
+   (3-keys.filter(k=>k.found).length)+" kunci.");
+  }
+ }
+
+ if(player.x===ghost.x&&player.y===ghost.y){
+  loseLife();
+ }
+
+ updateHUD();
+ draw();
+}
+
+function loseLife(){
+ hp--;
+ message("👻 Hantu berhasil mendekat! HP berkurang.");
+ if(hp<=0){
+  endGame(false);
+ }else{
+  player={x:1,y:1};
+ }
+ updateHUD();
+}
+
+function moveGhost(){
+ if(!gameRunning)return;
+
+ const queue=[[ghost.x,ghost.y]];
+ const visited=new Set();
+ const parent={};
+ const id=(x,y)=>x+","+y;
+
+ visited.add(id(ghost.x,ghost.y));
+
+ while(queue.length){
+  const [x,y]=queue.shift();
+  if(x===player.x&&y===player.y)break;
+
+  const dirs=[[0,-1],[0,1],[-1,0],[1,0]];
+  for(const [dx,dy] of dirs){
+   const nx=x+dx,ny=y+dy;
+   if(walkable(nx,ny)&&!visited.has(id(nx,ny))){
+    visited.add(id(nx,ny));
+    parent[id(nx,ny)]=[x,y];
+    queue.push([nx,ny]);
+   }
+  }
+ }
+
+ let current=[player.x,player.y];
+ if(!visited.has(id(...current)))return;
+
+ while(parent[id(...current)]){
+  const previous=parent[id(...current)];
+  if(previous[0]===ghost.x&&previous[1]===ghost.y){
+   ghost={x:current[0],y:current[1]};
+   break;
+  }
+  current=previous;
+ }
+
+ if(ghost.x===player.x&&ghost.y===player.y){
+  loseLife();
+ }
+}
+
+function draw(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+
+ for(let y=0;y<ROWS;y++){
+  for(let x=0;x<COLS;x++){
+   const px=x*TILE,py=y*TILE;
+   if(map[y][x]==="#"){
+    ctx.fillStyle="#252d34";
+    ctx.fillRect(px,py,TILE,TILE);
+    ctx.fillStyle="#303b43";
+    ctx.fillRect(px+3,py+3,TILE-6,TILE-6);
+   }else{
+    ctx.fillStyle=(x+y)%2===0?"#171c20":"#1b2024";
+    ctx.fillRect(px,py,TILE,TILE);
+   }
+  }
+ }
+
+ // Pintu keluar
+ ctx.fillStyle="#572b19";
+ ctx.fillRect(18*TILE+5,11*TILE+4,30,34);
+ ctx.fillStyle="#f0b64a";
+ ctx.beginPath();
+ ctx.arc(18*TILE+28,11*TILE+21,3,0,Math.PI*2);
+ ctx.fill();
+
+ // Kunci
+ keys.forEach(k=>{
+  if(!k.found){
+   ctx.fillStyle="#ffd84c";
+   ctx.font="25px Arial";
+   ctx.fillText("🔑",k.x*TILE+7,k.y*TILE+29);
+  }
+ });
+
+ // Hantu
+ ctx.fillStyle="#e7e7e7";
+ ctx.beginPath();
+ ctx.arc(ghost.x*TILE+20,ghost.y*TILE+19,13,Math.PI,0);
+ ctx.lineTo(ghost.x*TILE+33,ghost.y*TILE+32);
+ ctx.lineTo(ghost.x*TILE+27,ghost.y*TILE+28);
+ ctx.lineTo(ghost.x*TILE+20,ghost.y*TILE+34);
+ ctx.lineTo(ghost.x*TILE+13,ghost.y*TILE+28);
+ ctx.lineTo(ghost.x*TILE+7,ghost.y*TILE+32);
+ ctx.closePath();
+ ctx.fill();
+ ctx.fillStyle="#a00000";
+ ctx.fillRect(ghost.x*TILE+13,ghost.y*TILE+14,4,5);
+ ctx.fillRect(ghost.x*TILE+23,ghost.y*TILE+14,4,5);
+
+ // Pemain
+ ctx.fillStyle="#56b9ff";
+ ctx.beginPath();
+ ctx.arc(player.x*TILE+20,player.y*TILE+20,12,0,Math.PI*2);
+ ctx.fill();
+ ctx.fillStyle="#fff";
+ ctx.fillRect(player.x*TILE+16,player.y*TILE+16,3,3);
+ ctx.fillRect(player.x*TILE+23,player.y*TILE+16,3,3);
+
+ // Efek kegelapan dan senter
+ const cx=player.x*TILE+20;
+ const cy=player.y*TILE+20;
+ ctx.save();
+ ctx.globalCompositeOperation="source-over";
+ const darkness=ctx.createRadialGradient(cx,cy,45,cx,cy,190);
+ darkness.addColorStop(0,"rgba(0,0,0,0)");
+ darkness.addColorStop(0.55,"rgba(0,0,0,.3)");
+ darkness.addColorStop(1,"rgba(0,0,0,.94)");
+ ctx.fillStyle=darkness;
+ ctx.fillRect(0,0,canvas.width,canvas.height);
+ ctx.restore();
+}
+
+function loop(time){
+ if(!gameRunning)return;
+ const dt=Math.min(time-lastTime,100);
+ lastTime=time;
+ ghostTimer+=dt;
+
+ if(ghostTimer>850){
+  moveGhost();
+  ghostTimer=0;
+ }
+ draw();
+ if(gameRunning)requestAnimationFrame(loop);
+}
+
+document.addEventListener("keydown",e=>{
+ const controls={
+  ArrowUp:[0,-1],w:[0,-1],W:[0,-1],
+  ArrowDown:[0,1],s:[0,1],S:[0,1],
+  ArrowLeft:[-1,0],a:[-1,0],A:[-1,0],
+  ArrowRight:[1,0],d:[1,0],D:[1,0]
+ };
+ if(controls[e.key]){
+  e.preventDefault();
+  movePlayer(...controls[e.key]);
+ }
+});
+
+document.querySelectorAll("#controls button[data-x]").forEach(btn=>{
+ const dx=Number(btn.dataset.x);
+ const dy=Number(btn.dataset.y);
+ btn.addEventListener("click",()=>movePlayer(dx,dy));
+});
+
+resetMap();
+draw();
+</script>
+</body>
+</html>
